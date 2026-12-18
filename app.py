@@ -234,7 +234,7 @@ def validar_numeros_fogo(valor, quantidade):
     return " / ".join(numeros)
 
 
-def registrar(dados, ni, tipo, quantidade, obs, unidade="COCB", go_carreta="", usuario="", numeros_fogo=""):
+def registrar(dados, ni, tipo, quantidade, obs, unidade="COCB", go_carreta="", usuario="", numeros_fogo="", *, reserva_reposicao=False):
     normalizar(dados)
     material = dados["itens"].get(ni)
     if material is None:
@@ -247,7 +247,9 @@ def registrar(dados, ni, tipo, quantidade, obs, unidade="COCB", go_carreta="", u
     usuario = str(usuario).strip()
     if not usuario or usuario not in dados.get("usuarios", []):
         raise ErroEstoque("Selecione um usuário cadastrado para registrar a movimentação.")
-    numeros_fogo = validar_numeros_fogo(numeros_fogo, quantidade) if material_e_pneu(material) else ""
+    # Reserva de reposição não identifica pneus físicos; entradas e saídas normais continuam exigindo número de fogo.
+    exige_fogo = material_e_pneu(material) and not (tipo == "ENTRADA" and reserva_reposicao)
+    numeros_fogo = validar_numeros_fogo(numeros_fogo, quantidade) if exige_fogo else ""
     item = material["unidades"][unidade]
     if quantidade <= 0:
         raise ErroEstoque("Informe uma quantidade positiva.")
@@ -749,7 +751,7 @@ def registrar_reservas(dados, linhas, reserva_lote, usuario):
         raise ErroEstoque("Informe reservas individuais ou selecione linhas e preencha a reserva em lote.")
     lote_id = str(uuid.uuid4())
     for ni, u, q, reserva in preparados:
-        registrar(novos, ni, "ENTRADA", q, "Reposição pela reserva " + reserva, u, "", usuario)
+        registrar(novos, ni, "ENTRADA", q, "Reposição pela reserva " + reserva, u, "", usuario, reserva_reposicao=True)
         novos["movimentos"][-1].update(reserva=reserva, origem="RESERVA_REPOSICAO", lote_id=lote_id)
     return novos, len(preparados), sum(p[2] for p in preparados)
 
