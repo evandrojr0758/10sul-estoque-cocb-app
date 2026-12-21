@@ -1080,27 +1080,65 @@ elif pagina == "movimentacao":
     else:
         opcoes = {f"{r['NI']} | {r['DESCRIÇÃO']} | Saldo: {r['SALDO ATUAL']}": r["NI"] for _, r in tabela.iterrows()}
         tipo = st.selectbox("Movimento", ["SAÍDA", "ENTRADA"], key="tipo_movimentacao_saida_padrao")
-        escolhido = st.selectbox("Material", list(opcoes), key="material_movimentacao_" + tipo)
-        pneu_selecionado = material_e_pneu(dados["itens"][opcoes[escolhido]])
-        with st.form("movimentacao_" + tipo + "_" + str(opcoes[escolhido]), clear_on_submit=True):
+        import copy
+        chave = "movimentacao_lote_" + unidade + "_" + tipo
+        if st.session_state.get(chave + "_sucesso"):
+            st.success(st.session_state.pop(chave + "_sucesso"))
+        versao = st.session_state.get(chave + "_versao", 0)
+        prefixo = chave + "_" + str(versao)
+        fila = st.session_state.setdefault(chave, [])
+        usuario = st.selectbox("Usuário responsável (obrigatório)", [""] + usuarios,
+                               format_func=lambda nome: nome or "Selecione seu nome", key=prefixo + "_usuario")
+        go_carreta = st.text_input("GO da carreta (obrigatório)", placeholder="Ex.: 13795", key=prefixo + "_go") if tipo == "SAÍDA" else ""
+        escolhido = st.selectbox("Material", list(opcoes), key=prefixo + "_material")
+        ni = opcoes[escolhido]
+        pneu_selecionado = material_e_pneu(dados["itens"][ni])
+        with st.form(prefixo + "_item_" + str(ni), clear_on_submit=True):
             quantidade = st.number_input("Quantidade", min_value=1, step=1)
             numeros_fogo = ""
             if pneu_selecionado:
-                numeros_fogo = st.text_input("NÚMERO DE FOGO (obrigatório)",
-                                            placeholder="Ex.: 12345 / 67890",
-                                            help="Informe um número de fogo por pneu. Para vários pneus, separe os números por /.")
-            go_carreta = ""
-            usuario = st.selectbox("Usuário responsável (obrigatório)", [""] + usuarios,
-                                   format_func=lambda nome: nome or "Selecione seu nome")
-            if tipo == "SAÍDA":
-                go_carreta = st.text_input("GO da carreta (obrigatório)", placeholder="Ex.: 13795")
-            observacao = st.text_input("Observação (opcional)")
-            confirmar = st.form_submit_button("Registrar movimentação", type="primary", disabled=not usuarios)
-        if confirmar:
+                numeros_fogo = st.text_input("NÚMERO DE FOGO (obrigatório)", placeholder="Ex.: 12345 / 67890")
+            adicionar = st.form_submit_button("＋ Adicionar item")
+        if adicionar:
             try:
-                primeira, saldo = registrar(dados, opcoes[escolhido], tipo, int(quantidade), observacao, unidade, go_carreta, usuario, numeros_fogo)
-                base.salvar(dados, sha)
-                st.success(f"{'Estoque inicial registrado!' if primeira else 'Movimentação registrada!'} Saldo: {saldo}")
+                if pneu_selecionado:
+                    numeros_fogo = validar_numeros_fogo(numeros_fogo, int(quantidade))
+                fila.append({"ni": ni, "quantidade": int(quantidade), "numeros_fogo": numeros_fogo})
+            except ErroEstoque as exc:
+                st.error(str(exc))
+        st.markdown("**Itens adicionados**")
+        if not fila:
+            st.info("Adicione os materiais antes de salvar.")
+        for i, linha in enumerate(fila):
+            material = dados["itens"].get(linha["ni"], {})
+            col1, col2, col3 = st.columns([5, 2, 2])
+            col1.write(f"{linha['ni']} | {material.get('descricao', 'Material não encontrado')}")
+            col2.write(f"Qtd.: {linha['quantidade']}")
+            if linha["numeros_fogo"]:
+                col1.caption("Número de fogo: " + linha["numeros_fogo"])
+            if col3.button("Remover", key=prefixo + "_remover_" + str(i)):
+                fila.pop(i)
+                st.rerun()
+        st.caption(f"Itens: {len(fila)} | Total de peças: {sum(l['quantidade'] for l in fila)}")
+        observacao = st.text_input("Observação (opcional)", key=prefixo + "_obs")
+        if st.button("Salvar todos os itens", type="primary", disabled=not fila or not usuarios, key=prefixo + "_salvar"):
+            try:
+                novos = copy.deepcopy(dados)
+                fogos = set()
+                for linha in fila:
+                    numeros = [n.strip().upper() for n in linha["numeros_fogo"].split("/") if n.strip()]
+                    if fogos.intersection(numeros):
+                        raise ErroEstoque("Número de fogo repetido entre os itens.")
+                    fogos.update(numeros)
+                    try:
+                        registrar(novos, linha["ni"], tipo, linha["quantidade"], observacao,
+                                  unidade, go_carreta, usuario, linha["numeros_fogo"])
+                    except ErroEstoque as exc:
+                        raise ErroEstoque(f"NI {linha['ni']}: {exc}") from exc
+                base.salvar(novos, sha)
+                st.session_state[chave + "_sucesso"] = f"Movimentação registrada: {len(fila)} item(ns), {sum(l['quantidade'] for l in fila)} peça(s)."
+                st.session_state.pop(chave, None)
+                st.session_state[chave + "_versao"] = versao + 1
                 st.rerun()
             except ErroEstoque as exc:
                 st.error(str(exc))
