@@ -1,6 +1,8 @@
 import pandas as pd
 import streamlit as st
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from copy import deepcopy
 
 SEED = [
 ("0027019715","PORCA AUTO TRAV SEXT BAIX M16X1,50 16MM",10),
@@ -50,7 +52,21 @@ def render(base, erro):
         st.error(str(exc))
         return
     itens = dados["itens"]
-    def salvar():
+    atualizacoes = dados.setdefault("atualizacoes", [])
+    antes = deepcopy(itens)
+    def horario(valor):
+        if not valor:
+            return "Sem registro"
+        return datetime.fromisoformat(valor).astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M:%S")
+    def salvar(tipo="Atualização", responsavel="", justificativa="", inventario=False):
+        agora = datetime.now(timezone.utc).isoformat()
+        detalhes = []
+        for ni, item in itens.items():
+            anterior = antes.get(ni, {})
+            if inventario or anterior != item:
+                detalhes.append({"NI":ni,"Material":item["descricao"],"Saldo anterior":anterior.get("saldo"),"Saldo atualizado":item["saldo"],"Mínimo anterior":anterior.get("minimo"),"Mínimo atualizado":item["minimo"],"Máximo anterior":anterior.get("maximo"),"Máximo atualizado":item["maximo"]})
+        atualizacoes.append({"data":agora,"tipo":tipo,"responsavel":responsavel,"justificativa":justificativa,"detalhes":detalhes})
+        dados["ultima_atualizacao"] = agora
         try:
             base.salvar(dados,sha)
         except erro as exc:
@@ -60,6 +76,8 @@ def render(base, erro):
         st.rerun()
     def movimento(ni,tipo,q,frota,resp,obs):
         dados["movimentos"].append(dict(data=datetime.now(timezone.utc).isoformat(),NI=ni,material=itens[ni]["descricao"],tipo=tipo,quantidade=q,frota=frota,responsavel=resp,observacao=obs,saldo=itens[ni]["saldo"]))
+    ultima = dados.get("ultima_atualizacao") or max((m["data"] for m in dados["movimentos"] if m.get("data")), default=None)
+    st.caption("Última atualização: "+horario(ultima)+" (Brasília)")
     if msg:=st.session_state.pop("itr_msg",None):
         st.success(msg)
     tabela=pd.DataFrame([{"NI":ni,"Material":v["descricao"],"Mínimo":v["minimo"],"Máximo":v["maximo"],"Atual":v["saldo"],"Repor":max(0,v["maximo"]-v["saldo"])} for ni,v in itens.items()])
@@ -95,7 +113,7 @@ def render(base, erro):
                     st.error("Confira NI, descrição e limites.")
                 else:
                     itens[ni]={"descricao":desc,"minimo":mi,"maximo":ma,"saldo":v.get("saldo",0)}
-                    salvar()
+                    salvar("Cadastro / limites")
     elif pagina=="Movimentação":
         tipo=st.radio("Tipo",["SAÍDA","ENTRADA","DEVOLUÇÃO"],horizontal=True)
         selecionados=st.multiselect("Materiais",opcoes,format_func=fmt)
@@ -113,10 +131,10 @@ def render(base, erro):
                     for n,q in qs.items():
                         itens[n]["saldo"]+=-q if tipo=="SAÍDA" else q
                         movimento(n,tipo,q,frota,resp,obs)
-                    salvar()
+                    salvar(tipo,resp,obs)
     elif pagina=="Inventário":
         st.subheader("Inventário geral – Ferramentaria")
-        st.caption("Informe a quantidade física de cada material na tabela. Os saldos atuais vêm preenchidos como referência. Somente as diferenças serão registradas no histórico.")
+        st.caption("Informe a quantidade física de cada material na tabela. Os saldos atuais vêm preenchidos como referência. Todas as conferências serão registradas no histórico, inclusive sem diferenças.")
         inv = tabela[["NI","Material","Mínimo","Máximo","Atual"]].copy()
         inv["Quantidade física"] = inv["Atual"].astype(int)
         with st.form("itr_inv_lote"):
@@ -145,11 +163,20 @@ def render(base, erro):
                             itens[ni]["saldo"]=q
                             movimento(ni,"INVENTÁRIO",delta,"",resp,obs)
                             alterados+=1
-                    if alterados:
-                        salvar()
-                    else:
-                        st.info("Nenhuma diferença de estoque encontrada.")
+                    salvar("Inventário",resp,obs,inventario=True)
     else:
+        st.subheader("Histórico de atualizações")
+        if atualizacoes:
+            resumo=pd.DataFrame([{"Data/hora":horario(a["data"]),"Tipo":a["tipo"],"Responsável":a["responsavel"],"Justificativa":a["justificativa"],"Itens registrados":len(a["detalhes"])} for a in reversed(atualizacoes)])
+            st.dataframe(resumo,hide_index=True,use_container_width=True)
+            exportar(resumo,"atualizacoes_itr")
+            idx=st.selectbox("Consultar detalhes da atualização",list(range(len(atualizacoes)-1,-1,-1)),format_func=lambda i: horario(atualizacoes[i]["data"])+" – "+atualizacoes[i]["tipo"])
+            detalhes=pd.DataFrame(atualizacoes[idx]["detalhes"])
+            st.dataframe(detalhes,hide_index=True,use_container_width=True)
+            exportar(detalhes,"detalhes_atualizacao_itr")
+        else:
+            st.info("Nenhuma atualização registrada no novo histórico.")
+        st.subheader("Histórico de movimentações")
         hist=pd.DataFrame(dados["movimentos"])
         if hist.empty:
             st.info("Nenhuma movimentação.")
