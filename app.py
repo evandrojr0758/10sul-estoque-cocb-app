@@ -829,7 +829,16 @@ def abrir_relatorio_reposicao(dados, unidade):
 
 
 
+if st.query_params.get("pagina", "") == "itr":
+    from estoque_itr import render
+    try:
+        render(BaseGitHub(), ErroEstoque)
+    except ErroEstoque as exc:
+        st.error(str(exc))
+    st.stop()
+
 st.title("📦 10 SUL • CONTROLE DE ESTOQUE")
+st.link_button("🔧 Estoque ITR – Ferramentaria", "?pagina=itr", use_container_width=True)
 st.caption("Desenvolvido por Evandro Junior")
 try:
     base = BaseGitHub()
