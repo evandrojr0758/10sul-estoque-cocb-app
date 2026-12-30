@@ -115,19 +115,40 @@ def render(base, erro):
                         movimento(n,tipo,q,frota,resp,obs)
                     salvar()
     elif pagina=="Inventário":
-        ni=st.selectbox("Material",opcoes,format_func=fmt)
-        with st.form("itr_inv"):
-            q=st.number_input("Quantidade física",min_value=0,value=itens[ni]["saldo"])
+        st.subheader("Inventário geral – Ferramentaria")
+        st.caption("Informe a quantidade física de cada material na tabela. Os saldos atuais vêm preenchidos como referência. Somente as diferenças serão registradas no histórico.")
+        inv = tabela[["NI","Material","Mínimo","Máximo","Atual"]].copy()
+        inv["Quantidade física"] = inv["Atual"].astype(int)
+        with st.form("itr_inv_lote"):
+            editado = st.data_editor(
+                inv, hide_index=True, use_container_width=True,
+                height=min(1100, 38*(len(inv)+1)),
+                num_rows="fixed",
+                disabled=["NI","Material","Mínimo","Máximo","Atual"],
+                column_config={"Quantidade física":st.column_config.NumberColumn("Quantidade física",min_value=0,step=1,format="%d",required=True)},
+                key="itr_inv_"+str(sha or "inicial"))
             resp=st.text_input("Responsável").strip()
-            obs=st.text_input("Justificativa").strip()
-            if st.form_submit_button("Confirmar ajuste"):
+            obs=st.text_input("Justificativa",value="Inventário físico").strip()
+            if st.form_submit_button("Salvar inventário",type="primary",use_container_width=True):
+                linhas=editado.to_dict("records")
                 if not resp or not obs:
                     st.error("Informe responsável e justificativa.")
+                elif len(linhas)!=len(itens) or set(x["NI"] for x in linhas)!=set(itens) or any(pd.isna(x["Quantidade física"]) or x["Quantidade física"]<0 or int(x["Quantidade física"])!=x["Quantidade física"] for x in linhas):
+                    st.error("Confira todas as quantidades. Utilize números inteiros não negativos.")
                 else:
-                    delta=q-itens[ni]["saldo"]
-                    itens[ni]["saldo"]=q
-                    movimento(ni,"INVENTÁRIO",delta,"",resp,obs)
-                    salvar()
+                    alterados=0
+                    for x in linhas:
+                        ni=x["NI"]
+                        q=int(x["Quantidade física"])
+                        delta=q-itens[ni]["saldo"]
+                        if delta:
+                            itens[ni]["saldo"]=q
+                            movimento(ni,"INVENTÁRIO",delta,"",resp,obs)
+                            alterados+=1
+                    if alterados:
+                        salvar()
+                    else:
+                        st.info("Nenhuma diferença de estoque encontrada.")
     else:
         hist=pd.DataFrame(dados["movimentos"])
         if hist.empty:
